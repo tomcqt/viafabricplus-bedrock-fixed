@@ -78,6 +78,7 @@ public class ItemStackRequestManager {
         for (Int2ObjectMap.Entry<HashedItem> entry : changedSlots.int2ObjectEntrySet()) {
             final SlotRef ref = this.resolveJavaSlot(view, entry.getIntKey());
             if (ref == null) {
+                ViaBedrock.getPlatform().getLogger().log(Level.INFO, "Click in " + view.type() + " slot " + entry.getIntKey() + " is not supported yet");
                 return false;
             }
             targets.add(new Target(ref, javaId(entry.getValue()), amount(entry.getValue())));
@@ -180,6 +181,7 @@ public class ItemStackRequestManager {
 
         final List<Action> actions = this.computeActions(click.targets, state);
         if (actions == null) {
+            ViaBedrock.getPlatform().getLogger().log(Level.INFO, "Could not translate click into item stack actions: " + click.targets);
             return false;
         }
         if (actions.isEmpty()) {
@@ -190,6 +192,7 @@ public class ItemStackRequestManager {
         for (Target target : click.targets) {
             final BedrockItem item = state.get(target.ref);
             if (this.javaId(item) != target.javaId || (target.javaId != NO_ITEM && item.amount() != target.amount)) {
+                ViaBedrock.getPlatform().getLogger().log(Level.INFO, "Simulated click result does not match the Java client (" + target + " vs " + item + ")");
                 return false;
             }
         }
@@ -501,6 +504,11 @@ public class ItemStackRequestManager {
     private record SlotRef(Container container, int slot, FullContainerName name, int requestSlot) {
 
         @Override
+        public String toString() {
+            return this.name.name() + "#" + this.requestSlot;
+        }
+
+        @Override
         public boolean equals(final Object o) {
             return o instanceof SlotRef other && other.container == this.container && other.slot == this.slot;
         }
@@ -541,7 +549,11 @@ public class ItemStackRequestManager {
     private record Action(ItemStackRequestActionType type, int amount, SlotRef source, BedrockItem sourceItem, SlotRef destination, BedrockItem destinationItem) {
 
         private void write(final PacketWrapper wrapper) {
-            wrapper.write(Types.BYTE, (byte) this.type.getValue()); // action type
+            // Actions are serialized as a variant: variant index, then the action type, then the payload.
+            // The variant list leaves out the two removed container actions (7 and 8), so indices above them are shifted.
+            final int actionType = this.type.getValue();
+            wrapper.write(BedrockTypes.UNSIGNED_VAR_INT, actionType > 8 ? actionType - 2 : actionType); // variant index
+            wrapper.write(Types.BYTE, (byte) actionType); // action type
             switch (this.type) {
                 case Take, Place -> {
                     wrapper.write(Types.BYTE, (byte) this.amount); // amount
@@ -564,7 +576,7 @@ public class ItemStackRequestManager {
         private static void writeSlot(final PacketWrapper wrapper, final SlotRef ref, final BedrockItem item) {
             wrapper.write(BedrockTypes.FULL_CONTAINER_NAME, ref.name); // container name
             wrapper.write(Types.BYTE, (byte) ref.requestSlot); // slot
-            wrapper.write(BedrockTypes.VAR_INT, item == null || item.isEmpty() || item.netId() == null ? 0 : item.netId()); // stack network id
+            wrapper.write(BedrockTypes.INT_LE, item == null || item.isEmpty() || item.netId() == null ? 0 : item.netId()); // stack network id variant
         }
 
     }

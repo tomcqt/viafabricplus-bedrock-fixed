@@ -198,19 +198,21 @@ public final class InventoryPackets {
                 final int result = wrapper.read(Types.BYTE); // result
                 final int requestId = wrapper.read(BedrockTypes.VAR_INT); // request id
                 final List<ItemStackRequestManager.ResponseContainer> containers = new ArrayList<>();
-                if (result == ItemStackNetResult.Success.getValue()) {
+                if (wrapper.read(Types.BOOLEAN)) { // has container info
                     final int containerCount = wrapper.read(BedrockTypes.UNSIGNED_VAR_INT); // container count
                     for (int j = 0; j < containerCount; j++) {
                         final FullContainerName containerName = wrapper.read(BedrockTypes.FULL_CONTAINER_NAME); // container name
                         final int slotCount = wrapper.read(BedrockTypes.UNSIGNED_VAR_INT); // slot count
                         final List<ItemStackRequestManager.ResponseSlot> slots = new ArrayList<>(slotCount);
                         for (int k = 0; k < slotCount; k++) {
+                            wrapper.read(Types.UNSIGNED_BYTE); // requested slot
                             final int slot = wrapper.read(Types.UNSIGNED_BYTE); // slot
-                            wrapper.read(Types.UNSIGNED_BYTE); // hotbar slot
                             final int count = wrapper.read(Types.UNSIGNED_BYTE); // count
-                            final int stackNetworkId = wrapper.read(BedrockTypes.VAR_INT); // stack network id
+                            final int stackNetworkId = wrapper.read(Types.BOOLEAN) ? wrapper.read(BedrockTypes.VAR_INT) : 0; // stack network id
                             wrapper.read(BedrockTypes.STRING); // custom name
-                            wrapper.read(BedrockTypes.STRING); // filtered custom name
+                            if (wrapper.read(Types.BOOLEAN)) { // has filtered custom name
+                                wrapper.read(BedrockTypes.STRING); // filtered custom name
+                            }
                             wrapper.read(BedrockTypes.VAR_INT); // durability correction
                             slots.add(new ItemStackRequestManager.ResponseSlot(slot, count, stackNetworkId));
                         }
@@ -457,11 +459,19 @@ public final class InventoryPackets {
 
             final InventoryTracker inventoryTracker = wrapper.user().get(InventoryTracker.class);
             if (inventoryTracker.getPendingCloseContainer() != null) {
+                ViaBedrock.getPlatform().getLogger().log(Level.INFO, "Ignoring click in container " + containerId + " because the server did not confirm closing " + inventoryTracker.getPendingCloseContainer().type() + " yet");
                 wrapper.cancel();
                 return;
             }
-            final Container container = inventoryTracker.getContainerServerbound((byte) containerId);
+            final ItemStackRequestManager itemStackRequestManager = inventoryTracker.getItemStackRequestManager();
+            Container container = inventoryTracker.getContainerServerbound((byte) containerId);
+            if (container == null && containerId == ContainerID.CONTAINER_ID_INVENTORY.getValue() && itemStackRequestManager.isSupported(inventoryTracker.getInventoryContainer())) {
+                // The server didn't (yet) confirm that the inventory screen is open. The player inventory is always accessible, so handle the click anyway.
+                ViaBedrock.getPlatform().getLogger().log(Level.INFO, "Handling inventory click although the server did not open the inventory screen");
+                container = inventoryTracker.getInventoryContainer();
+            }
             if (container == null) {
+                ViaBedrock.getPlatform().getLogger().log(Level.INFO, "Ignoring click in container " + containerId + " because it is not open");
                 if (containerId == ContainerID.CONTAINER_ID_INVENTORY.getValue()) {
                     // Bedrock client can send multiple OpenInventory requests if the server doesn't respond, so this is fine here
                     final PacketWrapper interact = PacketWrapper.create(ServerboundBedrockPackets.INTERACT, wrapper.user());
@@ -475,7 +485,6 @@ public final class InventoryPackets {
                 wrapper.cancel();
                 return;
             }
-            final ItemStackRequestManager itemStackRequestManager = inventoryTracker.getItemStackRequestManager();
             final boolean handled;
             if (itemStackRequestManager.isSupported(container)) {
                 handled = itemStackRequestManager.handleClick(container, changedSlots, carriedItem);

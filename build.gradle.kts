@@ -22,4 +22,15 @@ dependencies {
         exclude(group = "dev.opencollab", module = "libdatachannel-java")
     }
     jarInJar(libs.libdatachannel.java.arch.detect)
+
+    // arch-detect depends on libdatachannel-java:0.24.6.0-SNAPSHOT, which floats to the newest build.
+    // The Java classes have to come from the same build as the natives bundled in arch-detect, otherwise loading the
+    // native library fails with "NoSuchMethodError: create".
+    constraints {
+        jarInJar("dev.opencollab:libdatachannel-java") {
+            version {
+                strictly(libs.libdatachannel.java.arch.detect.get().version!!)
+            }
+        }
+    }
 }

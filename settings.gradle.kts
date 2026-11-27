@@ -24,10 +24,17 @@ dependencyResolutionManagement {
         }
         maven("https://jitpack.io") {
             content {
-                includeGroup("com.github.oryxel1")
+                includeGroupByRegex("com\\.github\\.oryxel1(\\..+)?")
             }
         }
     }
 }
 
 rootProject.name = "viafabricplus-bedrock"
+
+// Patched ViaBedrock (server authoritative inventory support), built from source instead of the published snapshot
+includeBuild("viabedrock") {
+    dependencySubstitution {
+        substitute(module("net.raphimc:ViaBedrock")).using(project(":"))
+    }
+}

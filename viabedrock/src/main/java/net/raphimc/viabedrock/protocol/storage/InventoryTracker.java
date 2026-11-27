@@ -25,6 +25,7 @@ import com.viaversion.viaversion.libs.fastutil.ints.IntObjectPair;
 import net.lenni0451.mcstructs_bedrock.forms.Form;
 import net.raphimc.viabedrock.ViaBedrock;
 import net.raphimc.viabedrock.api.model.container.Container;
+import net.raphimc.viabedrock.api.model.container.ItemStackRequestManager;
 import net.raphimc.viabedrock.api.model.container.dynamic.BundleContainer;
 import net.raphimc.viabedrock.api.model.container.player.ArmorContainer;
 import net.raphimc.viabedrock.api.model.container.player.HudContainer;
@@ -56,6 +57,7 @@ public class InventoryTracker extends StoredObject {
     private final ArmorContainer armorContainer = new ArmorContainer(this.user());
     private final HudContainer hudContainer = new HudContainer(this.user());
     private final Map<FullContainerName, BundleContainer> dynamicContainerRegistry = new HashMap<>();
+    private final ItemStackRequestManager itemStackRequestManager = new ItemStackRequestManager(this.user());
 
     private Container currentContainer = null;
     private Container pendingCloseContainer = null;
@@ -139,6 +141,7 @@ public class InventoryTracker extends StoredObject {
     }
 
     public void tick() {
+        this.itemStackRequestManager.tick();
         if (this.currentContainer != null && this.currentContainer.position() != null) {
             if (this.currentContainer.type() == ContainerType.INVENTORY) {
                 return;
@@ -182,6 +185,10 @@ public class InventoryTracker extends StoredObject {
 
     public ArmorContainer getArmorContainer() {
         return this.armorContainer;
+    }
+
+    public ItemStackRequestManager getItemStackRequestManager() {
+        return this.itemStackRequestManager;
     }
 
     public HudContainer getHudContainer() {

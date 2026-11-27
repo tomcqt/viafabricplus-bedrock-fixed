@@ -6,12 +6,16 @@ val jarInJar = configurations.named("jarInJar")
 listOf("api", "implementation", "include").forEach { targetName ->
     configurations.named(targetName) {
         defaultDependencies {
-            jarInJar.get().incoming.resolutionResult.allComponents
+            val resolutionResult = jarInJar.get().incoming.resolutionResult
+            resolutionResult.allComponents
+                .filterNot { it == resolutionResult.root }
                 // Platforms such as BOMs have no jar and must not be added as a library
                 .filterNot { component -> component.variants.any { it.isPlatform() } }
-                .mapNotNull { it.id as? ModuleComponentIdentifier }
+                // Included builds (see settings.gradle.kts) resolve to project components instead of modules
+                .filter { it.id is ModuleComponentIdentifier || it.id is ProjectComponentIdentifier }
+                .mapNotNull { it.moduleVersion }
                 .forEach { id ->
-                    add(project.dependencies.create("${id.group}:${id.module}:${id.version}") {
+                    add(project.dependencies.create("${id.group}:${id.name}:${id.version}") {
                         isTransitive = false
                     })
                 }

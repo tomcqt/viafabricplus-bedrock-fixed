@@ -25,7 +25,17 @@ import net.raphimc.viabedrock.protocol.model.BedrockItem;
 public class HudContainer extends InventoryRedirectContainer {
 
     public HudContainer(final UserConnection user) {
-        super(user, (byte) ContainerID.CONTAINER_ID_PLAYER_ONLY_UI.getValue(), ContainerType.HUD, 54);
+        super(user, (byte) ContainerID.CONTAINER_ID_PLAYER_ONLY_UI.getValue(), ContainerType.HUD, 57);
+    }
+
+    @Override
+    public boolean setItems(BedrockItem[] items) {
+        if (items.length != this.size()) { // Older servers send 54 slots, newer ones 57
+            final BedrockItem[] newItems = this.getItems();
+            System.arraycopy(items, 0, newItems, 0, Math.min(items.length, newItems.length));
+            items = newItems;
+        }
+        return super.setItems(items);
     }
 
     @Override

@@ -27,6 +27,9 @@ import com.viaversion.viaversion.api.protocol.remapper.PacketHandlers;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.api.type.types.version.VersionedTypes;
+import com.viaversion.viaversion.api.minecraft.item.HashedItem;
+import com.viaversion.viaversion.libs.fastutil.ints.Int2ObjectMap;
+import com.viaversion.viaversion.libs.fastutil.ints.Int2ObjectOpenHashMap;
 import com.viaversion.viaversion.libs.fastutil.ints.IntObjectPair;
 import com.viaversion.viaversion.libs.mcstructs.converter.impl.v1_21_5.NbtConverter_v1_21_5;
 import com.viaversion.viaversion.libs.mcstructs.core.Identifier;
@@ -59,6 +62,7 @@ import net.raphimc.viabedrock.ViaBedrock;
 import net.raphimc.viabedrock.api.chunk.BedrockBlockEntity;
 import net.raphimc.viabedrock.api.model.container.ChestContainer;
 import net.raphimc.viabedrock.api.model.container.Container;
+import net.raphimc.viabedrock.api.model.container.ItemStackRequestManager;
 import net.raphimc.viabedrock.api.model.container.player.InventoryContainer;
 import net.raphimc.viabedrock.api.model.entity.Entity;
 import net.raphimc.viabedrock.api.util.PacketFactory;
@@ -77,6 +81,7 @@ import net.raphimc.viabedrock.protocol.storage.*;
 import net.raphimc.viabedrock.protocol.types.BedrockTypes;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.logging.Level;
 
 public final class InventoryPackets {
@@ -120,7 +125,10 @@ public final class InventoryPackets {
                     wrapper.cancel();
                     return;
                 }
-                case CONTAINER -> container = new ChestContainer(wrapper.user(), containerId, title, position, 27);
+                case CONTAINER -> {
+                    final boolean doubleChest = blockEntity != null && blockEntity.tag().contains("pairx") && blockEntity.tag().contains("pairz");
+                    container = new ChestContainer(wrapper.user(), containerId, title, position, doubleChest ? 54 : 27);
+                }
                 case NONE, CAULDRON, JUKEBOX, ARMOR, HAND, HUD, DECORATED_POT -> { // Bedrock client can't open these containers
                     wrapper.cancel();
                     return;
@@ -136,7 +144,11 @@ public final class InventoryPackets {
             inventoryTracker.setCurrentContainer(container);
 
             wrapper.write(Types.VAR_INT, (int) containerId); // container id
-            wrapper.write(Types.VAR_INT, BedrockProtocol.MAPPINGS.getBedrockToJavaContainers().get(type)); // type
+            int javaType = BedrockProtocol.MAPPINGS.getBedrockToJavaContainers().get(type);
+            if (type == ContainerType.CONTAINER && container.size() == 54) {
+                javaType += 3; // generic_9x3 -> generic_9x6
+            }
+            wrapper.write(Types.VAR_INT, javaType); // type
             wrapper.write(Types.TAG, TextUtil.textComponentToNbt(title)); // title
         });
         protocol.registerClientbound(ClientboundBedrockPackets.CONTAINER_CLOSE, ClientboundPackets26_3.CONTAINER_CLOSE, new PacketHandlers() {
@@ -176,6 +188,36 @@ public final class InventoryPackets {
                 PacketFactory.writeJavaContainerSetContent(wrapper, container);
             } else {
                 wrapper.cancel();
+            }
+        });
+        protocol.registerClientbound(ClientboundBedrockPackets.ITEM_STACK_RESPONSE, null, wrapper -> {
+            wrapper.cancel();
+            final ItemStackRequestManager itemStackRequestManager = wrapper.user().get(InventoryTracker.class).getItemStackRequestManager();
+            final int responseCount = wrapper.read(BedrockTypes.UNSIGNED_VAR_INT); // response count
+            for (int i = 0; i < responseCount; i++) {
+                final int result = wrapper.read(Types.BYTE); // result
+                final int requestId = wrapper.read(BedrockTypes.VAR_INT); // request id
+                final List<ItemStackRequestManager.ResponseContainer> containers = new ArrayList<>();
+                if (result == ItemStackNetResult.Success.getValue()) {
+                    final int containerCount = wrapper.read(BedrockTypes.UNSIGNED_VAR_INT); // container count
+                    for (int j = 0; j < containerCount; j++) {
+                        final FullContainerName containerName = wrapper.read(BedrockTypes.FULL_CONTAINER_NAME); // container name
+                        final int slotCount = wrapper.read(BedrockTypes.UNSIGNED_VAR_INT); // slot count
+                        final List<ItemStackRequestManager.ResponseSlot> slots = new ArrayList<>(slotCount);
+                        for (int k = 0; k < slotCount; k++) {
+                            final int slot = wrapper.read(Types.UNSIGNED_BYTE); // slot
+                            wrapper.read(Types.UNSIGNED_BYTE); // hotbar slot
+                            final int count = wrapper.read(Types.UNSIGNED_BYTE); // count
+                            final int stackNetworkId = wrapper.read(BedrockTypes.VAR_INT); // stack network id
+                            wrapper.read(BedrockTypes.STRING); // custom name
+                            wrapper.read(BedrockTypes.STRING); // filtered custom name
+                            wrapper.read(BedrockTypes.VAR_INT); // durability correction
+                            slots.add(new ItemStackRequestManager.ResponseSlot(slot, count, stackNetworkId));
+                        }
+                        containers.add(new ItemStackRequestManager.ResponseContainer(containerName, slots));
+                    }
+                }
+                itemStackRequestManager.handleResponse(result, requestId, containers);
             }
         });
         protocol.registerClientbound(ClientboundBedrockPackets.INVENTORY_SLOT, ClientboundPackets26_3.CONTAINER_SET_SLOT, wrapper -> {
@@ -405,6 +447,13 @@ public final class InventoryPackets {
             final short slot = wrapper.read(Types.SHORT); // slot
             final byte button = wrapper.read(Types.BYTE); // button
             final ContainerInput action = ContainerInput.values()[wrapper.read(Types.VAR_INT)]; // action
+            final int changedSlotCount = wrapper.read(Types.VAR_INT); // changed slot count
+            final Int2ObjectMap<HashedItem> changedSlots = new Int2ObjectOpenHashMap<>(changedSlotCount);
+            for (int i = 0; i < changedSlotCount; i++) {
+                final short changedSlot = wrapper.read(Types.SHORT); // slot
+                changedSlots.put(changedSlot, wrapper.read(Types.HASHED_ITEM)); // item
+            }
+            final HashedItem carriedItem = wrapper.read(Types.HASHED_ITEM); // carried item
 
             final InventoryTracker inventoryTracker = wrapper.user().get(InventoryTracker.class);
             if (inventoryTracker.getPendingCloseContainer() != null) {
@@ -426,7 +475,14 @@ public final class InventoryPackets {
                 wrapper.cancel();
                 return;
             }
-            if (!container.handleClick(revision, slot, button, action)) {
+            final ItemStackRequestManager itemStackRequestManager = inventoryTracker.getItemStackRequestManager();
+            final boolean handled;
+            if (itemStackRequestManager.isSupported(container)) {
+                handled = itemStackRequestManager.handleClick(container, changedSlots, carriedItem);
+            } else {
+                handled = container.handleClick(revision, slot, button, action);
+            }
+            if (!handled) {
                 if (container.type() != ContainerType.INVENTORY) {
                     PacketFactory.sendJavaContainerSetContent(wrapper.user(), inventoryTracker.getInventoryContainer());
                 }
@@ -520,6 +576,8 @@ public final class InventoryPackets {
                     if (container.javaContainerId() != container.containerId()) {
                         wrapper.set(Types.BYTE, 0, container.containerId());
                     }
+                    inventoryTracker.getItemStackRequestManager().onContainerClosed();
+                    inventoryTracker.getItemStackRequestManager().returnCursorItem();
                     inventoryTracker.markPendingClose(container);
                 });
             }
